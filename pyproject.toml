@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "fortran-audit"
+version = "0.1.0"
+description = "Static modernization audit for legacy Fortran: finds latent bugs, dead standards, and portability hazards, and estimates the work to fix them."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Nisha Singh" }]
+keywords = ["fortran", "f77", "legacy", "static-analysis", "modernization", "hpc", "scientific-computing"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Fortran",
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development :: Quality Assurance",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/nishasingh/fortran-audit"
+Issues = "https://github.com/nishasingh/fortran-audit/issues"
+
+[project.scripts]
+fortran-audit = "fortran_audit.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fortran_audit"]

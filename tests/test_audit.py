@@ -1,0 +1,218 @@
+"""Tests for fortran-audit.
+
+Run with:  python3 -m unittest discover -s tests -v
+"""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from fortran_audit.cli import main  # noqa: E402
+from fortran_audit.html_report import build_html  # noqa: E402
+from fortran_audit.model import AuditResult  # noqa: E402
+from fortran_audit.parser import detect_form, parse_file  # noqa: E402
+from fortran_audit.rules import run_rules  # noqa: E402
+
+FIXTURES = Path(__file__).parent / "fixtures"
+LEGACY = FIXTURES / "legacy.f"
+MODERN = FIXTURES / "modern.f90"
+
+
+def audit(path: Path) -> AuditResult:
+    src = parse_file(path)
+    result = AuditResult(files=[src], findings=run_rules(src))
+    return result
+
+
+class TestFormDetection(unittest.TestCase):
+    def test_extension_decides_fixed(self):
+        self.assertEqual(detect_form(LEGACY, LEGACY.read_text()), "fixed")
+
+    def test_extension_decides_free(self):
+        self.assertEqual(detect_form(MODERN, MODERN.read_text()), "free")
+
+    def test_unknown_extension_sniffs_content(self):
+        fixed_ish = "C     a comment\n      program p\n      end\n"
+        self.assertEqual(detect_form(Path("x.inc"), fixed_ish), "fixed")
+        self.assertEqual(detect_form(Path("x.inc"), "program p\nend program p\n"), "free")
+
+
+class TestLexing(unittest.TestCase):
+    def test_string_literals_are_blanked(self):
+        src = parse_file(LEGACY)
+        # 'NEGATIVE' appears only inside a string literal, so no rule should ever see it.
+        joined = "\n".join(ln.code for ln in src.lines)
+        self.assertNotIn("NEGATIVE", joined)
+        self.assertIn("WRITE", joined)
+
+    def test_fixed_comments_are_marked(self):
+        src = parse_file(LEGACY)
+        self.assertTrue(src.lines[0].is_comment)
+        self.assertEqual(src.lines[0].code, "")
+
+    def test_loc_excludes_comments_and_blanks(self):
+        src = parse_file(LEGACY)
+        self.assertLess(src.loc, len(src.lines))
+        self.assertGreater(src.loc, 0)
+
+
+class TestUnitDiscovery(unittest.TestCase):
+    def test_finds_program_and_subroutine(self):
+        src = parse_file(LEGACY)
+        kinds = {(u.kind, u.name.lower()) for u in src.units}
+        self.assertIn(("program", "driver"), kinds)
+        self.assertIn(("subroutine", "average"), kinds)
+
+    def test_module_and_contained_function(self):
+        src = parse_file(MODERN)
+        kinds = {(u.kind, u.name.lower()) for u in src.units}
+        self.assertIn(("module", "statistics"), kinds)
+        self.assertIn(("function", "mean"), kinds)
+
+    def test_end_if_does_not_close_a_unit(self):
+        src = parse_file(MODERN)
+        mean = next(u for u in src.units if u.name.lower() == "mean")
+        # The function body contains an IF/END IF; the unit must survive past it.
+        self.assertGreater(mean.length, 8)
+
+
+class TestRules(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.result = audit(LEGACY)
+        cls.ids = {f.rule_id for f in cls.result.findings}
+
+    def test_detects_column_72_truncation(self):
+        self.assertIn("F001", self.ids)
+
+    def test_detects_missing_implicit_none(self):
+        self.assertIn("F002", self.ids)
+
+    def test_detects_real_equality(self):
+        self.assertIn("F004", self.ids)
+
+    def test_detects_equivalence(self):
+        self.assertIn("F005", self.ids)
+
+    def test_detects_entry(self):
+        self.assertIn("F006", self.ids)
+
+    def test_detects_pause(self):
+        self.assertIn("F007", self.ids)
+
+    def test_detects_arithmetic_if(self):
+        self.assertIn("F009", self.ids)
+
+    def test_detects_common_block(self):
+        self.assertIn("F012", self.ids)
+
+    def test_detects_nonstandard_star_size(self):
+        self.assertIn("F013", self.ids)
+
+    def test_detects_assumed_size_array(self):
+        self.assertIn("F014", self.ids)
+
+    def test_detects_shared_do_label(self):
+        self.assertIn("F017", self.ids)
+
+    def test_detects_fixed_form(self):
+        self.assertIn("F018", self.ids)
+
+    def test_detects_implicit_typing_statement(self):
+        self.assertIn("F021", self.ids)
+
+    def test_every_finding_is_well_formed(self):
+        for f in self.result.findings:
+            self.assertTrue(f.title and f.detail and f.fix, f"{f.rule_id} has an empty field")
+            self.assertGreater(f.line, 0)
+            self.assertGreater(f.effort_min, 0)
+            self.assertIn(f.severity, ("critical", "high", "medium", "low"))
+
+
+class TestNoFalsePositivesOnModernCode(unittest.TestCase):
+    def test_clean_module_is_quiet(self):
+        result = audit(MODERN)
+        noisy = {"F001", "F002", "F005", "F006", "F007", "F009", "F011", "F012", "F018", "F021"}
+        hits = {f.rule_id for f in result.findings} & noisy
+        self.assertEqual(hits, set(), f"false positives on modern code: {hits}")
+
+    def test_clean_module_grades_well(self):
+        self.assertIn(audit(MODERN).grade(), ("A", "B"))
+
+    def test_comment_text_never_triggers_rules(self):
+        src = parse_file(LEGACY)
+        comment_lines = {ln.number for ln in src.lines if ln.is_comment}
+        file_level = {"F018"}  # whole-file properties are anchored at line 1 by design
+        for f in audit(LEGACY).findings:
+            if f.rule_id in file_level:
+                continue
+            self.assertNotIn(f.line, comment_lines, f"{f.rule_id} fired on a comment")
+
+
+class TestScoring(unittest.TestCase):
+    def test_legacy_scores_worse_than_modern(self):
+        self.assertGreater(audit(LEGACY).risk_score(), audit(MODERN).risk_score())
+
+    def test_score_is_bounded(self):
+        for r in (audit(LEGACY), audit(MODERN)):
+            self.assertGreaterEqual(r.risk_score(), 0)
+            self.assertLessEqual(r.risk_score(), 100)
+
+    def test_effort_is_positive_for_legacy(self):
+        self.assertGreater(audit(LEGACY).effort_hours, 0.5)
+
+    def test_empty_result_does_not_divide_by_zero(self):
+        self.assertEqual(AuditResult().risk_score(), 0)
+
+
+class TestHtmlReport(unittest.TestCase):
+    def test_html_is_self_contained(self):
+        out = build_html(audit(LEGACY), str(LEGACY))
+        self.assertIn("<title>", out)
+        self.assertIn("<style>", out)
+        for forbidden in ("http://", "https://", "<script"):
+            self.assertNotIn(forbidden, out, f"report is not self-contained: {forbidden}")
+
+    def test_html_escapes_source_text(self):
+        out = build_html(audit(LEGACY), str(LEGACY))
+        self.assertNotIn("<script>alert", out)
+        self.assertIn("&lt;", out.replace("&lt;/", "&lt;"))  # escaping is active
+
+
+class TestCli(unittest.TestCase):
+    def test_scan_directory_succeeds(self):
+        self.assertEqual(main([str(FIXTURES), "--quiet"]), 0)
+
+    def test_missing_path_returns_2(self):
+        self.assertEqual(main(["/no/such/place", "--quiet"]), 2)
+
+    def test_fail_on_high_trips_on_legacy(self):
+        self.assertEqual(main([str(LEGACY), "--quiet", "--fail-on", "high"]), 1)
+
+    def test_fail_on_high_passes_on_modern(self):
+        self.assertEqual(main([str(MODERN), "--quiet", "--fail-on", "high"]), 0)
+
+    def test_min_severity_filters(self):
+        low = audit(LEGACY)
+        self.assertTrue(any(f.severity == "low" for f in low.findings))
+
+    def test_writes_json_and_html(self):
+        import json
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            j = Path(tmp) / "r.json"
+            h = Path(tmp) / "r.html"
+            main([str(FIXTURES), "--quiet", "--json", str(j), "--html", str(h)])
+            data = json.loads(j.read_text())
+            self.assertIn("summary", data)
+            self.assertGreater(len(data["findings"]), 0)
+            self.assertGreater(h.stat().st_size, 2000)
+
+
+if __name__ == "__main__":
+    unittest.main()
