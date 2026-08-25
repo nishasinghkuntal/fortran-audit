@@ -1,5 +1,9 @@
 # fortran-audit
 
+[![tests](https://github.com/nishasinghkuntal/fortran-audit/actions/workflows/ci.yml/badge.svg)](https://github.com/nishasinghkuntal/fortran-audit/actions/workflows/ci.yml)
+[![python](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/)
+[![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 **Find the latent bugs in legacy Fortran before they find you.**
 
 There are millions of lines of FORTRAN 77 still in production — in climate models,

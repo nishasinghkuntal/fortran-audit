@@ -22,8 +22,8 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Homepage = "https://github.com/nishasingh/fortran-audit"
-Issues = "https://github.com/nishasingh/fortran-audit/issues"
+Homepage = "https://github.com/nishasinghkuntal/fortran-audit"
+Issues = "https://github.com/nishasinghkuntal/fortran-audit/issues"
 
 [project.scripts]
 fortran-audit = "fortran_audit.cli:main"

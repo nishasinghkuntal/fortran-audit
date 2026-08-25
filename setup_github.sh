@@ -1,29 +1,45 @@
 #!/usr/bin/env bash
 # One-shot GitHub setup for fortran-audit.
 #
-# Run `gh auth login` first — that step needs your credentials, so it has to be you.
-# Then: ./setup_github.sh <github-username> [repo-name]
+# Run `gh auth login` first - that step needs your credentials, so it has to be you.
+# Then just:  ./setup_github.sh
+#
+# The username is read from your authenticated session, so there is no placeholder
+# to forget to replace. Safe to re-run: an existing repo is updated, not recreated.
 
 set -euo pipefail
 
-USER_NAME="${1:?usage: ./setup_github.sh <github-username> [repo-name]}"
-REPO_NAME="${2:-fortran-audit}"
+REPO_NAME="${1:-fortran-audit}"
+
+DESCRIPTION="Find the latent bugs in legacy Fortran before they find you. A zero-dependency static modernisation audit: silent column-72 truncation, implicit SAVE, EQUIVALENCE aliasing, missing IMPLICIT NONE."
 
 if ! gh auth status >/dev/null 2>&1; then
   echo "Not logged in. Run:  gh auth login" >&2
   exit 1
 fi
 
-echo "==> Creating public repository ${USER_NAME}/${REPO_NAME}"
-gh repo create "${REPO_NAME}" \
-  --public \
-  --source=. \
-  --remote=origin \
-  --description "Find the latent bugs in legacy Fortran before they find you. A zero-dependency static modernisation audit: silent column-72 truncation, implicit SAVE, EQUIVALENCE aliasing, missing IMPLICIT NONE." \
-  --push
+OWNER="$(gh api user --jq '.login')"
+SLUG="${OWNER}/${REPO_NAME}"
+echo "==> Authenticated as ${OWNER}"
 
-echo "==> Tagging topics so the right people find it"
-gh repo edit "${USER_NAME}/${REPO_NAME}" \
+if gh repo view "${SLUG}" >/dev/null 2>&1; then
+  echo "==> ${SLUG} already exists - updating it"
+  git remote get-url origin >/dev/null 2>&1 \
+    || git remote add origin "https://github.com/${SLUG}.git"
+  git push -u origin HEAD
+else
+  echo "==> Creating public repository ${SLUG}"
+  gh repo create "${REPO_NAME}" \
+    --public \
+    --source=. \
+    --remote=origin \
+    --description "${DESCRIPTION}" \
+    --push
+fi
+
+echo "==> Setting description and topics"
+gh repo edit "${SLUG}" \
+  --description "${DESCRIPTION}" \
   --add-topic fortran \
   --add-topic static-analysis \
   --add-topic legacy-code \
@@ -35,6 +51,4 @@ gh repo edit "${USER_NAME}/${REPO_NAME}" \
   --enable-issues \
   --enable-wiki=false
 
-echo "==> Done."
-gh repo view "${USER_NAME}/${REPO_NAME}" --web >/dev/null 2>&1 || true
-echo "Repository: https://github.com/${USER_NAME}/${REPO_NAME}"
+echo "==> Done: https://github.com/${SLUG}"
