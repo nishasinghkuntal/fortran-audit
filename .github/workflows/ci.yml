@@ -1,0 +1,50 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.9", "3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Run tests
+        run: python -m unittest discover -s tests -v
+
+  fixtures-must-compile:
+    # The test corpus is only honest if a real compiler accepts it.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install gfortran
+        run: sudo apt-get update && sudo apt-get install -y gfortran
+      - name: Legacy fixture compiles as FORTRAN 77
+        run: gfortran -std=legacy -fsyntax-only tests/fixtures/legacy.f
+      - name: Modern fixture compiles as Fortran 2018
+        run: gfortran -std=f2018 -fsyntax-only tests/fixtures/modern.f90
+
+  self-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Audit our own fixtures and emit a report
+        run: |
+          PYTHONPATH=src python -m fortran_audit tests/fixtures --html report.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sample-report
+          path: report.html
