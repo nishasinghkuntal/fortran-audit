@@ -159,9 +159,6 @@ def detect_form(path: Path, text: str) -> str:
     return _sniff_form(text)
 
 
-    return "free"
-
-
 def _blank_strings(code: str) -> str:
     """Replace the contents of string literals with spaces, keeping the quotes.
 
