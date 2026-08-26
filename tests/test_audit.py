@@ -20,6 +20,8 @@ from fortran_audit.rules import run_rules  # noqa: E402
 FIXTURES = Path(__file__).parent / "fixtures"
 LEGACY = FIXTURES / "legacy.f"
 MODERN = FIXTURES / "modern.f90"
+FREE_DOT_F = FIXTURES / "freeform_dotF.F"
+AMP_FREE = FIXTURES / "ampersand_free.F"
 
 
 def audit(path: Path) -> AuditResult:
@@ -34,6 +36,62 @@ class TestFormDetection(unittest.TestCase):
 
     def test_extension_decides_free(self):
         self.assertEqual(detect_form(MODERN, MODERN.read_text()), "free")
+
+    def test_dot_F_holding_free_form_is_detected_as_free(self):
+        """A .F file is free-form far more often than not in modern codebases.
+
+        Trusting the extension here reported every free-form continuation line
+        as code truncated past column 72 - 91,505 false criticals on one real
+        ocean model, which would bury every genuine finding.
+        """
+        self.assertEqual(
+            detect_form(FREE_DOT_F, FREE_DOT_F.read_text()), "free"
+        )
+
+    def test_free_form_dot_F_produces_no_truncation_findings(self):
+        result = audit(FREE_DOT_F)
+        f001 = [f for f in result.findings if f.rule_id == "F001"]
+        self.assertEqual(f001, [], "column-72 rule fired on free-form source")
+
+    def test_call_at_column_one_is_not_read_as_a_C_comment(self):
+        """`call`, `common`, `continue` all start with C in column 1.
+
+        The fixed-form comment test must require a non-identifier character
+        after the C, or free-form code gets scored as a wall of comments.
+        """
+        free_src = (
+            "call setup(n)\n"
+            "integer :: n\n"
+            "call run(n)\n"
+            "end\n"
+        )
+        self.assertEqual(detect_form(Path("x.f"), free_src), "free")
+
+    def test_ambiguous_source_defaults_to_fixed(self):
+        # Too little signal to tell: F77 is the safer assumption for a .f file.
+        self.assertEqual(detect_form(Path("x.f"), "call foo(1)\nend\n"), "fixed")
+
+    def test_many_overflowing_lines_means_free_form(self):
+        """Ambiguous indentation, but the overflow settles it.
+
+        `     &` continuations are legal in both forms, so they cannot decide
+        the question. Code running past column 72 can: a file truly compiled
+        as fixed form would be broken. WPS compiles exactly such files with
+        -ffree-form, and reading them as fixed produced 37 false criticals in
+        one file alone.
+        """
+        self.assertEqual(detect_form(AMP_FREE, AMP_FREE.read_text()), "free")
+
+    def test_ampersand_free_form_reports_no_truncation(self):
+        result = audit(AMP_FREE)
+        self.assertEqual(
+            [f.rule_id for f in result.findings if f.rule_id == "F001"], []
+        )
+
+    def test_a_single_overflow_does_not_flip_a_fixed_file(self):
+        # legacy.f has one genuine truncation; it must stay fixed-form.
+        self.assertEqual(detect_form(LEGACY, LEGACY.read_text()), "fixed")
+        self.assertIn("F001", {f.rule_id for f in audit(LEGACY).findings})
 
     def test_unknown_extension_sniffs_content(self):
         fixed_ish = "C     a comment\n      program p\n      end\n"

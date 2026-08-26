@@ -46,20 +46,98 @@ RE_END_CONSTRUCT = re.compile(
 )
 
 
+def _sniff_form(text: str, sample: int = 600) -> str:
+    """Decide fixed vs free by looking at the source itself.
+
+    Extensions lie. `.F` historically meant fixed-form-plus-preprocessor, but a
+    great deal of modern scientific Fortran uses `.F` for *free* form with
+    preprocessor directives. Trusting the extension there reports every
+    continuation line as code truncated past column 72, which is catastrophic:
+    it buries the real findings under thousands of false criticals.
+    """
+    fixed = free = 0
+    seen = 0
+    for raw in text.splitlines():
+        if seen >= sample:
+            break
+        line = raw.rstrip()
+        if not line.strip():
+            continue
+        if line.lstrip().startswith("#"):  # preprocessor, says nothing about form
+            continue
+        seen += 1
+
+        stripped = line.lstrip()
+
+        # --- free-form tells ---
+        if line.endswith("&"):
+            free += 3
+        if "::" in line:
+            free += 2
+        if stripped.startswith("!"):
+            free += 1
+        # A statement starting in columns 1-6 cannot be fixed-form code.
+        if re.match(r"^[a-zA-Z][a-zA-Z0-9_]*\s*(::|=[^=]|\()", line):
+            free += 3
+        if re.match(r"^\s{0,5}(end\s+)?(subroutine|function|module|program|use|implicit|type)\b",
+                    line, re.I) and not line.startswith(" " * 6):
+            free += 2
+
+        # --- fixed-form tells ---
+        # A comment marker in column 1. Guard against free-form `call`, `c = 1`
+        # and similar by requiring a non-identifier character next.
+        if re.match(r"^[cC*][^a-zA-Z0-9_=]", line) or line[:1] == "*":
+            fixed += 3
+        # Column 6 continuation marker with a blank label field.
+        if len(line) > 5 and line[:5].strip() == "" and line[5] not in (" ", "0", "\t"):
+            fixed += 3
+        # A numeric statement label in columns 1-5.
+        if re.match(r"^\s{0,4}\d{1,5}\s", line):
+            fixed += 1
+
+    # Decisive check, applied before the score comparison.
+    #
+    # A file genuinely compiled as fixed form essentially never carries real
+    # code past column 72, because that code would be silently discarded and
+    # the program would be broken. So when many lines *do* overflow, the file
+    # is being compiled as free form regardless of how it is indented - and
+    # `     &` continuations are valid in both forms, so they cannot settle it.
+    #
+    # This matters because the alternative is reporting every overflowing line
+    # as critical data loss in a codebase that is perfectly correct.
+    overflow = 0
+    counted = 0
+    for raw in text.splitlines()[:sample]:
+        line = raw.rstrip()
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if re.match(r"^[cC*!][^a-zA-Z0-9_=]", line) or line[:1] in "*!":
+            continue
+        counted += 1
+        if len(line) > 72:
+            tail = line[72:].strip()
+            if tail and not tail.replace(" ", "").isdigit() and not tail.startswith("!"):
+                overflow += 1
+    if overflow >= 3 and counted and (overflow / counted) > 0.01:
+        return "free"
+
+    if free > fixed:
+        return "free"
+    if fixed > free:
+        return "fixed"
+    return "fixed"  # F77 is the safer assumption when genuinely ambiguous
+
+
 def detect_form(path: Path, text: str) -> str:
-    """Decide fixed vs free form from the extension, then from the text itself."""
+    """Decide the source form, using the extension only where it is unambiguous."""
     suffix = path.suffix.lower()
+    # These suffixes are free-form by the standard; no ambiguity to resolve.
     if suffix in FREE_SUFFIXES:
         return "free"
-    if suffix in FIXED_SUFFIXES:
-        return "fixed"
+    # Everything else - .f .for .f77 .ftn .fpp .F and unknown - gets sniffed.
+    return _sniff_form(text)
 
-    # Unknown extension: look for the two unmistakable fixed-form tells.
-    for raw in text.splitlines()[:400]:
-        if raw[:1] in _FIXED_COMMENT and raw[:1] not in "!":
-            return "fixed"
-        if len(raw) > 5 and raw[:5].strip() == "" and raw[5:6] not in ("", " ", "0"):
-            return "fixed"
+
     return "free"
 
 
@@ -119,7 +197,15 @@ def parse_fixed(raw_lines: List[str]) -> List[Line]:
 
         # Columns 73+ are not part of the statement in fixed form.
         body = stripped[:72]
-        truncated = stripped[72:].rstrip()
+        # ...but only count it as *lost code* if it is not simply the tail of a
+        # trailing comment. A `DO` loop with a long `! note` beyond column 72
+        # loses nothing that affects the program.
+        _blanked = _blank_strings(stripped)
+        _bang = _blanked.find("!")
+        if 0 <= _bang < 72:
+            truncated = ""
+        else:
+            truncated = stripped[72:].rstrip()
 
         cont = len(body) > 5 and body[5] not in ("", " ", "0")
         label_txt = body[:5].strip()

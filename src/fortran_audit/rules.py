@@ -54,6 +54,15 @@ def truncated_past_column_72(src: SourceFile) -> Iterator[Finding]:
         # Sequence numbers in 73-80 are a legitimate historical convention.
         if re.fullmatch(r"[\s\d]+", ln.truncated):
             continue
+        # A trailing `&` past column 72 is decorative in fixed form: the real
+        # continuation marker is in column 6 of the following line. Common in
+        # codebases that read as free form but compile as fixed.
+        if re.fullmatch(r"&\s*(!.*)?", ln.truncated.strip()):
+            continue
+        # A comment that *begins* past column 72 loses nothing: it was never
+        # part of the statement in the first place.
+        if ln.truncated.lstrip().startswith("!"):
+            continue
         yield Finding(
             rule_id="F001",
             severity="critical",

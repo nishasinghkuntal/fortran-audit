@@ -151,6 +151,12 @@ output as a prioritised reading list, not a verdict.
 
 Known limitations:
 
+- Source form is inferred from the file, not from your build system. A `.F` file
+  compiled with `-ffree-form` is detected as free form (many overflowing lines
+  give it away), but a fixed-form file with three or more genuinely truncated
+  lines can be misread as free — suppressing those findings rather than inventing
+  them. Erring this way is deliberate: the opposite mistake buries every real
+  finding under thousands of false criticals.
 - `INCLUDE` files are not expanded, so declarations arriving via `INCLUDE` are invisible.
 - Preprocessor directives (`#ifdef`) are not evaluated; both branches are read as text.
 - F015 (`INTENT`) inspects only the first 80 lines of a procedure.
