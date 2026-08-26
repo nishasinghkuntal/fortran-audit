@@ -478,7 +478,9 @@ def fixed_form_source(src: SourceFile) -> Iterator[Finding]:
         ),
         path=src.path,
         line=1,
-        snippet=f"{src.path} ({src.loc} lines of code)",
+        # No path here: the location line above already carries it, and the
+        # snippet is rendered before paths are made relative for the report.
+        snippet=f"{src.loc} lines of fixed-form source, {len(src.units)} program units",
         fix="Convert to free form (.f90) as a mechanical first step before any semantic change.",
         effort_min=max(10, src.loc // 40),
     )

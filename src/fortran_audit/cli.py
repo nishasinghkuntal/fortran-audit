@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -15,6 +16,35 @@ from .report import print_report
 from .rules import run_rules
 
 SEV_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
+
+
+def relativise(result, targets) -> str:
+    """Rewrite absolute paths as paths relative to what was scanned.
+
+    A report is a deliverable that gets emailed to someone else. Leaking the
+    scanning machine's directory layout into it looks careless and tells the
+    reader nothing. Returns a short label for the scan root.
+    """
+    resolved = [Path(t).resolve() for t in targets]
+    if len(resolved) == 1:
+        base = resolved[0] if resolved[0].is_dir() else resolved[0].parent
+    else:
+        try:
+            base = Path(os.path.commonpath([str(r) for r in resolved]))
+        except ValueError:
+            return targets[0] if len(targets) == 1 else f"{len(targets)} targets"
+
+    def rel(value: str) -> str:
+        try:
+            return str(Path(value).resolve().relative_to(base))
+        except (ValueError, OSError):
+            return value
+
+    for src in result.files:
+        src.path = rel(src.path)
+    for finding in result.findings:
+        finding.path = rel(finding.path)
+    return base.name or str(base)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -72,7 +102,7 @@ def main(argv=None) -> int:
             if SEV_RANK[finding.severity] >= floor:
                 result.findings.append(finding)
 
-    root = paths[0] if len(paths) == 1 else f"{len(paths)} targets"
+    root = relativise(result, paths)
 
     if not args.quiet:
         print_report(result, root, args.top)

@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from fortran_audit.cli import main  # noqa: E402
+from fortran_audit.cli import main, relativise  # noqa: E402
 from fortran_audit.html_report import build_html  # noqa: E402
 from fortran_audit.model import AuditResult  # noqa: E402
 from fortran_audit.parser import detect_form, parse_file  # noqa: E402
@@ -225,6 +225,27 @@ class TestScoring(unittest.TestCase):
 
     def test_empty_result_does_not_divide_by_zero(self):
         self.assertEqual(AuditResult().risk_score(), 0)
+
+
+class TestPathsAreRelative(unittest.TestCase):
+    """Reports get emailed to strangers; absolute local paths must not leak."""
+
+    def test_report_contains_no_absolute_paths(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "r.html"
+            main([str(FIXTURES), "--quiet", "--html", str(out)])
+            body = out.read_text()
+            self.assertNotIn(str(FIXTURES.resolve()), body)
+            self.assertNotIn("/private/", body)
+            self.assertIn("legacy.f", body)
+
+    def test_relativise_strips_the_scan_root(self):
+        result = AuditResult(files=[], findings=list(audit(LEGACY).findings))
+        label = relativise(result, [str(FIXTURES)])
+        self.assertEqual(label, FIXTURES.name)
+        for f in result.findings:
+            self.assertFalse(f.path.startswith("/"), f.path)
 
 
 class TestHtmlReport(unittest.TestCase):
