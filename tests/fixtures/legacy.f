@@ -47,3 +47,16 @@ C
       AVG = 0.0D0
       RETURN
       END
+C
+      SUBROUTINE CHECKS(N, X, FLAG)
+      IMPLICIT NONE
+      INTEGER N
+      REAL*8 X
+      LOGICAL FLAG
+C     Integer comparisons: must NOT be reported as float equality.
+      IF (N .EQ. 0) FLAG = .TRUE.
+      IF (N .NE. 10) FLAG = .FALSE.
+C     Genuine float equality: MUST be reported.
+      IF (X .EQ. 0.5D0) FLAG = .TRUE.
+      RETURN
+      END

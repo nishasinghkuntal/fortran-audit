@@ -74,8 +74,10 @@ def _sniff_form(text: str, sample: int = 600) -> str:
             free += 3
         if "::" in line:
             free += 2
-        if stripped.startswith("!"):
-            free += 1
+        # A `!` comment is NOT evidence of free form: Fortran 90 allows it in
+        # fixed form too. Scoring it caused files full of `!` banner comments to
+        # be read as free form, after which their `c`-in-column-1 comments were
+        # parsed as live code.
         # A statement starting in columns 1-6 cannot be fixed-form code.
         if re.match(r"^[a-zA-Z][a-zA-Z0-9_]*\s*(::|=[^=]|\()", line):
             free += 3
@@ -94,6 +96,15 @@ def _sniff_form(text: str, sample: int = 600) -> str:
         # A numeric statement label in columns 1-5.
         if re.match(r"^\s{0,4}\d{1,5}\s", line):
             fixed += 1
+
+    # A comment marker in column 1 is a fixed-form-only construct: in free form
+    # `c ...` is a syntax error. Enough of them settles the question outright,
+    # unless the file also carries real code past column 72, which fixed form
+    # could not survive.
+    col1_comments = 0
+    for raw in text.splitlines()[:sample]:
+        if re.match(r"^[cC*][^a-zA-Z0-9_=]", raw) or raw[:1] == "*":
+            col1_comments += 1
 
     # Decisive check, applied before the score comparison.
     #
@@ -115,10 +126,20 @@ def _sniff_form(text: str, sample: int = 600) -> str:
             continue
         counted += 1
         if len(line) > 72:
+            # If a comment opens before column 72, everything past it is comment
+            # text, not overflowing code. Counting it flips genuinely fixed-form
+            # files to free form, after which `c` in column 1 stops being a
+            # comment and dead code gets analysed as live.
+            bang = _blank_strings(line).find("!")
+            if 0 <= bang < 72:
+                continue
             tail = line[72:].strip()
             if tail and not tail.replace(" ", "").isdigit() and not tail.startswith("!"):
                 overflow += 1
-    if overflow >= 3 and counted and (overflow / counted) > 0.01:
+    ratio = (overflow / counted) if counted else 0.0
+    if col1_comments >= 3 and ratio <= 0.02:
+        return "fixed"
+    if overflow >= 3 and ratio > 0.01:
         return "free"
 
     if free > fixed:

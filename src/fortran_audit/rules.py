@@ -149,7 +149,13 @@ def implicit_save_initialisation(src: SourceFile) -> Iterator[Finding]:
 @rule
 def real_equality_comparison(src: SourceFile) -> Iterator[Finding]:
     pat = re.compile(r"(\.eq\.|\.ne\.|==|/=)", re.I)
-    literal = re.compile(r"\d*\.\d+([ed][-+]?\d+)?", re.I)
+    # A real literal needs a digit before the point, or a point that is not the
+    # closing dot of an operator. Without the lookbehind, `nid.eq.0` yields the
+    # "literal" .0 and every integer comparison in the codebase is reported as
+    # a dangerous floating-point test - 88% of this rule's output on real code.
+    literal = re.compile(
+        r"(?:\d+\.\d*|(?<![a-zA-Z.])\.\d+)(?:[ed][-+]?\d+)?", re.I
+    )
     for ln in _stmt_lines(src):
         if not pat.search(ln.code):
             continue

@@ -22,6 +22,7 @@ LEGACY = FIXTURES / "legacy.f"
 MODERN = FIXTURES / "modern.f90"
 FREE_DOT_F = FIXTURES / "freeform_dotF.F"
 AMP_FREE = FIXTURES / "ampersand_free.F"
+BANG = FIXTURES / "bang_banner.f"
 
 
 def audit(path: Path) -> AuditResult:
@@ -189,6 +190,55 @@ class TestRules(unittest.TestCase):
             self.assertGreater(f.line, 0)
             self.assertGreater(f.effort_min, 0)
             self.assertIn(f.severity, ("critical", "high", "medium", "low"))
+
+
+class TestBangCommentsAreNotFreeFormEvidence(unittest.TestCase):
+    """`!` comments are legal in fixed form since Fortran 90.
+
+    Treating them as free-form evidence flipped real fixed-form files (MODFLOW's
+    NWT solver, Nek5000's convect.f) to free form, after which their
+    `c`-in-column-1 comments were parsed as live code and reported as findings.
+    """
+
+    def test_file_with_bang_banners_is_still_fixed(self):
+        self.assertEqual(detect_form(BANG, BANG.read_text()), "fixed")
+
+    def test_commented_out_code_is_not_analysed(self):
+        src = BANG.read_text().splitlines()
+        commented = {i for i, l in enumerate(src, 1) if l[:1] in "cC"}
+        for f in audit(BANG).findings:
+            self.assertNotIn(f.line, commented,
+                             f"{f.rule_id} fired on a commented-out line")
+
+
+class TestFloatEqualityPrecision(unittest.TestCase):
+    """F004 must separate integer comparisons from float ones.
+
+    `nid.eq.0` contains the substring `.0`, which a naive literal pattern reads
+    as a floating-point number. On real code that mistake made 88% of this
+    rule's findings false positives.
+    """
+
+    def setUp(self):
+        self.f004 = [f for f in audit(LEGACY).findings if f.rule_id == "F004"]
+        self.lines = {f.line for f in self.f004}
+        self.src = LEGACY.read_text().splitlines()
+
+    def test_integer_eq_zero_not_flagged(self):
+        for i, line in enumerate(self.src, 1):
+            if ".EQ. 0)" in line and "0.5" not in line:
+                self.assertNotIn(i, self.lines, f"integer comparison flagged: {line.strip()}")
+
+    def test_integer_ne_ten_not_flagged(self):
+        for i, line in enumerate(self.src, 1):
+            if ".NE. 10)" in line:
+                self.assertNotIn(i, self.lines, f"integer comparison flagged: {line.strip()}")
+
+    def test_genuine_float_equality_still_flagged(self):
+        hits = [i for i, line in enumerate(self.src, 1) if "0.5D0" in line]
+        self.assertTrue(hits, "fixture lost its float-equality case")
+        for h in hits:
+            self.assertIn(h, self.lines, "real float equality was missed")
 
 
 class TestNoFalsePositivesOnModernCode(unittest.TestCase):
