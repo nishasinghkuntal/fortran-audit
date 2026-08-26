@@ -197,7 +197,7 @@ def build_html(result: AuditResult, root: str, max_findings: int = 250) -> str:
             f"<strong>{len(result.findings)} findings</strong>, of which "
             f"<strong>{blocking}</strong> are rated high or critical — meaning they can change "
             f"the numbers the code produces, not merely its style. Clearing the full backlog is "
-            f"estimated at <strong>{result.effort_hours:.0f} hours</strong> of engineering work."
+            f"estimated at <strong>{result.effort_hours:,.0f} hours</strong> of engineering work."
         )
     else:
         lede = (
@@ -227,7 +227,7 @@ def build_html(result: AuditResult, root: str, max_findings: int = 250) -> str:
     <div class="v">{len(result.findings):,}</div>
     <div class="u">{blocking} high or critical</div></div>
   <div class="card"><div class="k">Estimated work</div>
-    <div class="v">{result.effort_hours:.0f}<span style="font-size:16px"> h</span></div>
+    <div class="v">{result.effort_hours:,.0f}<span style="font-size:16px"> h</span></div>
     <div class="u">to clear the backlog</div></div>
   <div class="card"><div class="k">Code size</div>
     <div class="v">{result.total_loc:,}</div>

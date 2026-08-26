@@ -65,7 +65,7 @@ def print_report(result: AuditResult, root: str, top: int, color: bool = None) -
     print(
         f"  Modernisation risk  {paint(grade_key, f' {grade} ')}  "
         f"score {result.risk_score()}/100    "
-        f"estimated remediation {paint('bold', f'{result.effort_hours:.0f} hours')}"
+        f"estimated remediation {paint('bold', f'{result.effort_hours:,.0f} hours')}"
     )
     print()
 
