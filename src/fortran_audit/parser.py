@@ -330,6 +330,7 @@ def find_units(lines: List[Line]) -> List[Unit]:
 
         if RE_END.match(code):
             current.end = ln.number
+            current.terminated = True
             stack.pop()
 
     # Anything left unterminated runs to the end of the file.

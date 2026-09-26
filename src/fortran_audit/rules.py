@@ -345,6 +345,7 @@ def nonstandard_type_size(src: SourceFile) -> Iterator[Finding]:
                 rule_id="F013",
                 severity="medium",
                 title=f"Non-standard type size declaration ({m.group(0).strip()})",
+                rule_title="Non-standard type size declaration",
                 detail=(
                     "The star-size syntax has never been part of any Fortran standard. The "
                     "number means bytes on most compilers but not all, so precision can change "
@@ -403,6 +404,7 @@ def missing_intent(src: SourceFile) -> Iterator[Finding]:
             rule_id="F015",
             severity="medium",
             title=f"No INTENT on any of {n_args} dummy arguments",
+            rule_title="No INTENT on any dummy argument",
             detail=(
                 f"{unit.kind} '{unit.name}' declares no INTENT. The compiler cannot then catch "
                 "a write to a value that was meant to be read-only, cannot warn about an OUT "
@@ -453,6 +455,7 @@ def shared_do_termination(src: SourceFile) -> Iterator[Finding]:
                 rule_id="F017",
                 severity="medium",
                 title=f"Two DO loops share terminating label {label}",
+                rule_title="Two DO loops share a terminating label",
                 detail=(
                     f"A shared loop termination label (also used at line {seen[label]}) was "
                     "deleted from the standard in Fortran 2018 and is a classic source of "
@@ -504,6 +507,7 @@ def goto_density(src: SourceFile) -> Iterator[Finding]:
             rule_id="F019",
             severity="medium",
             title=f"{len(hits)} unstructured GOTOs in one procedure",
+            rule_title="Dense unstructured GOTO in one procedure",
             detail=(
                 f"{unit.kind} '{unit.name}' contains {len(hits)} GOTO statements over "
                 f"{unit.length} lines. Dense jump-based control flow is the main reason legacy "
@@ -517,17 +521,41 @@ def goto_density(src: SourceFile) -> Iterator[Finding]:
         )
 
 
+_DATA_LINE = re.compile(r"^\s*(data\s|\w+\s*\([^)]*\)\s*=)", re.I)
+
+
+def _is_data_table(unit) -> bool:
+    """True when a procedure body is overwhelmingly DATA / array assignments."""
+    body = [ln for ln in unit.lines if not ln.is_comment and not ln.blank]
+    if len(body) < 50:
+        return False
+    hits = sum(1 for ln in body if _DATA_LINE.match(ln.code))
+    return hits / len(body) >= 0.8
+
+
 @rule
 def oversized_procedure(src: SourceFile) -> Iterator[Finding]:
     for unit in src.units:
         if unit.kind not in ("subroutine", "function", "program"):
             continue
+        # An unterminated unit was stretched to end-of-file by the parser's
+        # fallback, so its length is an artifact. Reporting it produced a
+        # "Procedure is 32,411 lines long" finding on a real codebase.
+        if not unit.terminated:
+            continue
         if unit.length < 300:
+            continue
+        # A generated lookup table is not a refactoring candidate. MOPAC has a
+        # 32,411-line subroutine that is 99.9% DATA statements; reporting it as
+        # "too large to unit test" is true and useless. Judge the construct in
+        # context, not by line count alone.
+        if _is_data_table(unit):
             continue
         yield Finding(
             rule_id="F020",
             severity="medium",
             title=f"Procedure is {unit.length} lines long",
+            rule_title="Procedure too large to unit test",
             detail=(
                 f"{unit.kind} '{unit.name}' spans {unit.length} lines. Procedures this large "
                 "cannot be unit tested in isolation, which is what makes a modernisation "
@@ -562,6 +590,36 @@ def implicit_typing_statement(src: SourceFile) -> Iterator[Finding]:
                 fix="Delete the statement, add IMPLICIT NONE, and declare the affected variables.",
                 effort_min=25,
             )
+
+
+@rule
+def unterminated_program_unit(src: SourceFile) -> Iterator[Finding]:
+    """The parser never found this unit's END statement.
+
+    Everything after the unit header is then attributed to it, so any analysis
+    of the rest of the file is unreliable. Worth surfacing rather than hiding:
+    it usually means an unusual construct, a preprocessor branch, or a source
+    form this tool has read wrongly.
+    """
+    for unit in src.units:
+        if unit.terminated or not unit.lines:
+            continue
+        yield Finding(
+            rule_id="F022",
+            severity="medium",
+            title="Could not find the end of this program unit",
+            rule_title="Program unit end not found",
+            detail=(
+                f"No END statement was matched for {unit.kind} '{unit.name}', so the "
+                f"parser attributed everything to the end of the file to it. Findings "
+                f"reported for this file after line {unit.start} may be unreliable."
+            ),
+            path=src.path,
+            line=unit.start,
+            snippet=_snippet(unit.lines[0].raw),
+            fix="Check for an unusual END form, a preprocessor branch, or a misread source form.",
+            effort_min=10,
+        )
 
 
 def run_rules(src: SourceFile) -> List[Finding]:

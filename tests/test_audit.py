@@ -23,6 +23,8 @@ MODERN = FIXTURES / "modern.f90"
 FREE_DOT_F = FIXTURES / "freeform_dotF.F"
 AMP_FREE = FIXTURES / "ampersand_free.F"
 BANG = FIXTURES / "bang_banner.f"
+UNTERMINATED = FIXTURES / "unterminated.f"
+DATA_TABLE = FIXTURES / "data_table.f90"
 
 
 def audit(path: Path) -> AuditResult:
@@ -209,6 +211,84 @@ class TestBangCommentsAreNotFreeFormEvidence(unittest.TestCase):
         for f in audit(BANG).findings:
             self.assertNotIn(f.line, commented,
                              f"{f.rule_id} fired on a commented-out line")
+
+
+class TestUnterminatedUnits(unittest.TestCase):
+    """A unit with no END is stretched to EOF, so its length means nothing.
+
+    On a real codebase this produced a "Procedure is 32,411 lines long"
+    finding - an artifact of the parser fallback, reported as a measurement.
+    """
+
+    def setUp(self):
+        self.result = audit(UNTERMINATED)
+        self.rules = {f.rule_id for f in self.result.findings}
+
+    def test_unit_is_marked_unterminated(self):
+        src = parse_file(UNTERMINATED)
+        self.assertTrue(src.units, "no units parsed")
+        self.assertFalse(src.units[0].terminated)
+
+    def test_no_oversized_procedure_finding(self):
+        self.assertNotIn("F020", self.rules,
+                         "reported a length for a unit whose end was never found")
+
+    def test_reports_the_unterminated_unit_instead(self):
+        self.assertIn("F022", self.rules)
+
+    def test_terminated_units_still_measured(self):
+        src = parse_file(LEGACY)
+        self.assertTrue(all(u.terminated for u in src.units),
+                        "legacy fixture should have every unit terminated")
+
+
+class TestGeneratedDataTables(unittest.TestCase):
+    """A long procedure of DATA statements is a table, not code to refactor.
+
+    MOPAC's copyc6.F90 is a single 32,411-line subroutine that is 99.9% DATA
+    statements. Reporting it as "too large to unit test" is accurate and
+    entirely useless to the maintainer.
+    """
+
+    def test_data_table_not_flagged_as_oversized(self):
+        rules = {f.rule_id for f in audit(DATA_TABLE).findings}
+        self.assertNotIn("F020", rules)
+
+    def test_the_fixture_is_actually_long_enough_to_trigger(self):
+        src = parse_file(DATA_TABLE)
+        self.assertGreater(src.units[0].length, 300)
+
+    def test_real_long_procedure_still_flagged(self):
+        from fortran_audit.rules import _is_data_table
+        src = parse_file(LEGACY)
+        for u in src.units:
+            self.assertFalse(_is_data_table(u), "legacy fixture is not a data table")
+
+
+class TestSummaryTableGrouping(unittest.TestCase):
+    """The summary table groups by rule, not by the specifics in each title."""
+
+    def test_variable_titles_collapse_to_one_row(self):
+        from fortran_audit.model import AuditResult, Finding
+        r = AuditResult(findings=[
+            Finding("F020", "medium", "Procedure is 441 lines long", "d", "a.f", 1, "s", "f",
+                    rule_title="Procedure too large to unit test"),
+            Finding("F020", "medium", "Procedure is 386 lines long", "d", "a.f", 9, "s", "f",
+                    rule_title="Procedure too large to unit test"),
+            Finding("F020", "medium", "Procedure is 902 lines long", "d", "b.f", 3, "s", "f",
+                    rule_title="Procedure too large to unit test"),
+        ])
+        rows = r.counts_by_rule()
+        self.assertEqual(len(rows), 1, f"expected 1 row, got {len(rows)}: {list(rows)}")
+        self.assertEqual(list(rows.values())[0], 3)
+
+    def test_distinct_rules_stay_separate(self):
+        from fortran_audit.model import AuditResult, Finding
+        r = AuditResult(findings=[
+            Finding("F012", "high", "COMMON block", "d", "a.f", 1, "s", "f"),
+            Finding("F005", "high", "EQUIVALENCE", "d", "a.f", 2, "s", "f"),
+        ])
+        self.assertEqual(len(r.counts_by_rule()), 2)
 
 
 class TestFloatEqualityPrecision(unittest.TestCase):

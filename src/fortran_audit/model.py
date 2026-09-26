@@ -47,6 +47,10 @@ class Unit:
     lines: List[Line] = field(default_factory=list)
     has_implicit_none: bool = False
     has_contains: bool = False
+    # False when the unit was closed by the end-of-file fallback rather than a
+    # real END statement. Its `end` (and therefore `length`) is then an
+    # artifact, not a measurement.
+    terminated: bool = False
     # The enclosing program unit, for procedures that appear after CONTAINS.
     parent: Optional["Unit"] = field(default=None, repr=False, compare=False)
 
@@ -95,6 +99,13 @@ class Finding:
     snippet: str
     fix: str
     effort_min: int = 5  # rough minutes to remediate this one occurrence
+    # A stable label for the summary table. `title` may embed specifics such as
+    # a line count, which would otherwise give every finding its own table row.
+    rule_title: str = ""
+
+    @property
+    def group_title(self) -> str:
+        return self.rule_title or self.title
 
     def sort_key(self):
         return (SEVERITIES.index(self.severity), self.path, self.line)
@@ -126,7 +137,7 @@ class AuditResult:
     def counts_by_rule(self) -> dict:
         out = {}
         for f in self.findings:
-            key = (f.rule_id, f.title, f.severity)
+            key = (f.rule_id, f.group_title, f.severity)
             out[key] = out.get(key, 0) + 1
         return dict(sorted(out.items(), key=lambda kv: -kv[1]))
 
