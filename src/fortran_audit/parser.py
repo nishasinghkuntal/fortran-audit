@@ -356,13 +356,21 @@ def find_units(lines: List[Line]) -> List[Unit]:
     return units
 
 
-def parse_file(path: Path) -> SourceFile:
+def parse_file(path: Path, form: Optional[str] = None) -> SourceFile:
+    """Parse one source file.
+
+    `form` forces "fixed" or "free" instead of inferring it. Detection is a
+    heuristic, and a heuristic that changes its mind between releases makes CI
+    results irreproducible - so a project that knows how it compiles a file
+    should be able to say so and stop guessing entirely.
+    """
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
         return SourceFile(path=str(path), form="free", read_error=str(exc))
 
-    form = detect_form(path, text)
+    if form not in ("fixed", "free"):
+        form = detect_form(path, text)
     raw_lines = text.splitlines()
     lines = parse_fixed(raw_lines) if form == "fixed" else parse_free(raw_lines)
     units = find_units(lines)

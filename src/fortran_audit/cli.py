@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import os
 import sys
@@ -16,6 +17,46 @@ from .report import print_report
 from .rules import run_rules
 
 SEV_RANK = {"low": 0, "medium": 1, "high": 2, "critical": 3}
+
+
+def _findings_json(result):
+    """Serialise findings, each with an id that is stable across runs.
+
+    Identical lines within one file are separated by an occurrence counter, so
+    every finding in a run has a distinct id even when the source repeats.
+    """
+    seen = {}
+    out = []
+    for f in sorted(result.findings, key=lambda f: f.sort_key()):
+        key = (f.rule_id, f.path, " ".join(f.snippet.split()))
+        n = seen.get(key, 0)
+        seen[key] = n + 1
+        out.append({
+            "id": f.stable_id(n),
+            "rule": f.rule_id, "severity": f.severity, "title": f.title,
+            "path": f.path, "line": f.line, "snippet": f.snippet,
+            "detail": f.detail, "fix": f.fix, "effort_min": f.effort_min,
+        })
+    return out
+
+
+def form_for(path: Path, fixed_globs, free_globs):
+    """Decide whether the user has declared this file's source form.
+
+    Later patterns win, so a broad rule can be narrowed by a specific one:
+        --fixed-form 'src/*.F' --free-form 'src/modern/*.F'
+    Patterns match the path as given, its resolved form, and its bare name, so
+    both 'src/legacy/*.f' and '*.f' do what a reader expects.
+    """
+    chosen = None
+    candidates = [str(path), str(path.resolve()), path.name]
+    for glob in fixed_globs:
+        if any(fnmatch.fnmatch(c, glob) for c in candidates):
+            chosen = "fixed"
+    for glob in free_globs:
+        if any(fnmatch.fnmatch(c, glob) for c in candidates):
+            chosen = "free"
+    return chosen
 
 
 def relativise(result, targets) -> str:
@@ -65,6 +106,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--top", type=int, default=12, help="findings to print in the terminal (default: 12)")
     p.add_argument("--exclude", action="append", default=[], metavar="SUBSTR",
                    help="skip paths containing this substring; repeatable")
+    p.add_argument("--fixed-form", action="append", default=[], metavar="GLOB",
+                   help="treat matching files as fixed form instead of guessing; repeatable")
+    p.add_argument("--free-form", action="append", default=[], metavar="GLOB",
+                   help="treat matching files as free form instead of guessing; repeatable")
     p.add_argument("--fail-on", choices=("never", "low", "medium", "high", "critical"),
                    default="never", help="exit non-zero if any finding reaches this severity")
     p.add_argument("--quiet", action="store_true", help="suppress the terminal report")
@@ -93,7 +138,7 @@ def main(argv=None) -> int:
     result = AuditResult()
     floor = SEV_RANK[args.min_severity]
     for path in sources:
-        src = parse_file(path)
+        src = parse_file(path, form_for(path, args.fixed_form, args.free_form))
         if src.read_error:
             print(f"fortran-audit: skipping {path}: {src.read_error}", file=sys.stderr)
             continue
@@ -125,14 +170,7 @@ def main(argv=None) -> int:
                 "effort_hours": round(result.effort_hours, 1),
                 "by_severity": result.counts_by_severity(),
             },
-            "findings": [
-                {
-                    "rule": f.rule_id, "severity": f.severity, "title": f.title,
-                    "path": f.path, "line": f.line, "snippet": f.snippet,
-                    "detail": f.detail, "fix": f.fix, "effort_min": f.effort_min,
-                }
-                for f in sorted(result.findings, key=lambda f: f.sort_key())
-            ],
+            "findings": _findings_json(result),
         }
         Path(args.json).write_text(json.dumps(payload, indent=2), encoding="utf-8")
         print(f"  JSON report written to {args.json}")

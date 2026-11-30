@@ -56,7 +56,37 @@ fortran-audit ./src
 fortran-audit ./src --html report.html          # shareable, self-contained
 fortran-audit ./src --json findings.json        # for your own tooling
 fortran-audit ./src --min-severity high --fail-on high   # for CI
+
+# Stop guessing the source form where you already know it
+fortran-audit ./src --fixed-form 'src/legacy/*.F' --free-form 'src/modern/*.F'
 ```
+
+### Declaring the source form
+
+Form detection is a heuristic. Where you already know how a file is compiled,
+say so and remove the guesswork — useful in CI, where a detection change between
+releases would otherwise move your results:
+
+```bash
+fortran-audit ./src --fixed-form '*.F'                    # all .F are fixed
+fortran-audit ./src --fixed-form '*.F' --free-form 'new/*.F'   # except these
+```
+
+Later patterns win, so a broad rule can be narrowed by a specific one. Patterns
+match the path as written, the resolved path, and the bare filename.
+
+### Tracking findings between runs
+
+Every finding in `--json` output carries a stable `id`:
+
+```json
+{ "id": "a3f91c80b2d4", "rule": "F012", "path": "src/solve.f", "line": 412, ... }
+```
+
+The id is derived from the rule, the file and the offending source text — **not
+the line number** — so inserting a line above a finding does not make it look
+like the old one disappeared and a new one appeared. Diff the id sets of two
+runs to see what genuinely changed.
 
 ```
   fortran-audit  ·  ./src

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
 from typing import List, Optional
 
@@ -106,6 +107,23 @@ class Finding:
     @property
     def group_title(self) -> str:
         return self.rule_title or self.title
+
+    def stable_id(self, occurrence: int = 0) -> str:
+        """An identity that survives edits elsewhere in the file.
+
+        Deliberately excludes the line number: inserting a line above a finding
+        must not make it look like the old one disappeared and a new one
+        appeared. Whitespace in the snippet is normalised so reformatting does
+        not change it either. `occurrence` separates genuinely identical lines
+        within one file.
+        """
+        basis = "|".join([
+            self.rule_id,
+            self.path,
+            " ".join(self.snippet.split()),
+            str(occurrence),
+        ])
+        return hashlib.sha256(basis.encode("utf-8")).hexdigest()[:12]
 
     def sort_key(self):
         return (SEVERITIES.index(self.severity), self.path, self.line)

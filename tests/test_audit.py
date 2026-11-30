@@ -15,6 +15,7 @@ from fortran_audit.cli import main, relativise  # noqa: E402
 from fortran_audit.html_report import build_html  # noqa: E402
 from fortran_audit.model import AuditResult  # noqa: E402
 from fortran_audit.parser import detect_form, parse_file  # noqa: E402
+from fortran_audit.cli import form_for  # noqa: E402
 from fortran_audit.rules import run_rules  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -425,3 +426,86 @@ class TestCli(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestExplicitSourceForm(unittest.TestCase):
+    """A project that knows how it compiles a file should be able to say so.
+
+    Detection is a heuristic, and a heuristic that changes between releases
+    makes CI results irreproducible. Requested on the Fortran Discourse thread.
+    """
+
+    def test_parse_file_honours_an_explicit_form(self):
+        self.assertEqual(parse_file(AMP_FREE).form, "free")          # detected
+        self.assertEqual(parse_file(AMP_FREE, "fixed").form, "fixed")  # forced
+        self.assertEqual(parse_file(LEGACY, "free").form, "free")      # forced
+
+    def test_nonsense_form_falls_back_to_detection(self):
+        self.assertEqual(parse_file(LEGACY, "banana").form, "fixed")
+
+    def test_glob_matches_bare_name_and_path(self):
+        self.assertEqual(form_for(AMP_FREE, ["*.F"], []), "fixed")
+        self.assertEqual(form_for(AMP_FREE, ["*/fixtures/*.F"], []), "fixed")
+        self.assertIsNone(form_for(AMP_FREE, ["*.f90"], []))
+
+    def test_later_pattern_wins_so_broad_rules_can_be_narrowed(self):
+        # --fixed-form '*.F' --free-form 'ampersand_free.F'
+        self.assertEqual(form_for(AMP_FREE, ["*.F"], ["ampersand_free.F"]), "free")
+
+    def test_override_changes_cli_results(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            auto, forced = Path(tmp) / "a.json", Path(tmp) / "b.json"
+            main([str(AMP_FREE), "--quiet", "--json", str(auto)])
+            main([str(AMP_FREE), "--quiet", "--fixed-form", "*.F", "--json", str(forced)])
+            a = json.loads(auto.read_text())["summary"]["findings"]
+            b = json.loads(forced.read_text())["summary"]["findings"]
+            self.assertNotEqual(a, b, "forcing the form had no effect")
+
+
+class TestStableFindingIds(unittest.TestCase):
+    """Findings need an identity that survives edits elsewhere in the file.
+
+    Without it, inserting one line makes every finding below it look like the
+    old one vanished and a new one appeared, which is useless for tracking
+    between CI runs.
+    """
+
+    def _ids(self, path):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "r.json"
+            main([str(path), "--quiet", "--json", str(out)])
+            data = json.loads(out.read_text())["findings"]
+            return {f["id"]: f["line"] for f in data}
+
+    def test_ids_survive_a_line_inserted_above(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            a = Path(tmp) / "a.f"
+            a.write_text(LEGACY.read_text())
+            before = self._ids(a)
+            a.write_text("C     inserted\n" + LEGACY.read_text())
+            after = self._ids(a)
+
+            self.assertEqual(set(before), set(after), "ids changed when a line moved")
+            moved = [i for i in before if before[i] != after[i]]
+            self.assertTrue(moved, "test is meaningless if no line actually moved")
+
+    def test_every_id_in_a_run_is_unique(self):
+        ids = self._ids(LEGACY)
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "r.json"
+            main([str(LEGACY), "--quiet", "--json", str(out)])
+            raw = json.loads(out.read_text())["findings"]
+        self.assertEqual(len(raw), len(ids), "two findings shared an id")
+
+    def test_id_ignores_whitespace_reformatting(self):
+        from fortran_audit.model import Finding
+        a = Finding("F012", "high", "t", "d", "x.f", 10, "COMMON /A/ X", "fix")
+        b = Finding("F012", "high", "t", "d", "x.f", 99, "COMMON   /A/   X", "fix")
+        self.assertEqual(a.stable_id(), b.stable_id())
