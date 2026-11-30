@@ -14,6 +14,17 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python-version: ["3.9", "3.11", "3.13"]
+        exclude:
+          # ubuntu-latest moved to 26.04, which no longer ships Python 3.9
+          # (end of life, October 2025). Covered on ubuntu-22.04 below.
+          - os: ubuntu-latest
+            python-version: "3.9"
+        include:
+          # Scientific and HPC environments keep old interpreters around for
+          # years, so 3.9 support is worth more here than it would be
+          # elsewhere. Pin the runner rather than drop the version.
+          - os: ubuntu-22.04
+            python-version: "3.9"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
